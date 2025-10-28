@@ -51,16 +51,55 @@ namespace ModernWMS.WMS.Services
         /// <returns>图片存储根目录绝对路径</returns>
         private string GetImageStorageDirectory()
         {
-            var directoryParts = new List<string> { _webHostEnvironment.WebRootPath }; // 使用wwwroot路径
-            directoryParts.AddRange(_imageRelativePath); // 拼接子目录
-            string fullPath = Path.Combine(directoryParts.ToArray());
-
-            // 确保目录存在
-            if (!Directory.Exists(fullPath))
+            try
             {
-                Directory.CreateDirectory(fullPath);
+                // 处理WebRootPath为null的情况
+                var webRootPath = _webHostEnvironment.WebRootPath;
+
+                // 记录环境信息用于调试
+                WriteUploadLog($"Environment - WebRootPath: '{webRootPath}', ContentRootPath: '{_webHostEnvironment.ContentRootPath}', EnvironmentName: '{_webHostEnvironment.EnvironmentName}'");
+
+                if (string.IsNullOrEmpty(webRootPath))
+                {
+                    // 如果WebRootPath为null，使用ContentRootPath作为备选
+                    webRootPath = Path.Combine(_webHostEnvironment.ContentRootPath, "wwwroot");
+                    WriteUploadLog($"WebRootPath is null, using fallback: '{webRootPath}'");
+                }
+
+                var directoryParts = new List<string> { webRootPath };
+                directoryParts.AddRange(_imageRelativePath); // 拼接子目录
+                string fullPath = Path.Combine(directoryParts.ToArray());
+
+                WriteUploadLog($"Calculated upload path: '{fullPath}'");
+
+                // 确保目录存在
+                if (!Directory.Exists(fullPath))
+                {
+                    Directory.CreateDirectory(fullPath);
+                    WriteUploadLog($"Created directory: '{fullPath}'");
+                }
+
+                // 测试目录写入权限
+                try
+                {
+                    var testFile = Path.Combine(fullPath, "test_write.tmp");
+                    File.WriteAllText(testFile, "test");
+                    File.Delete(testFile);
+                    WriteUploadLog($"Directory write test successful: '{fullPath}'");
+                }
+                catch (Exception writeEx)
+                {
+                    WriteUploadLog($"Directory not writable: '{fullPath}', Error: {writeEx.Message}");
+                    throw new UnauthorizedAccessException($"Upload directory is not writable: {fullPath}", writeEx);
+                }
+
+                return fullPath;
             }
-            return fullPath;
+            catch (Exception ex)
+            {
+                WriteUploadLog($"ERROR - GetImageStorageDirectory failed: {ex}");
+                throw new InvalidOperationException($"Failed to initialize image storage directory: {ex.Message}", ex);
+            }
         }
 
         /// <summary>
@@ -89,6 +128,46 @@ namespace ModernWMS.WMS.Services
                    && Path.HasExtension(fileName);
         }
         #endregion
+
+        #region Upload Logging
+        /// <summary>
+        /// 写入上传日志到文件
+        /// </summary>
+        /// <param name="message">日志消息</param>
+        private void WriteUploadLog(string message)
+        {
+            try
+            {
+                var logDir = Path.Combine(_webHostEnvironment.ContentRootPath ?? ".", "logs");
+                if (!Directory.Exists(logDir))
+                {
+                    Directory.CreateDirectory(logDir);
+                    // 第一次创建目录时，输出日志路径到控制台
+                    Console.WriteLine($"[LOG_INFO] Created log directory: {Path.GetFullPath(logDir)}");
+                }
+
+                var logFile = Path.Combine(logDir, $"upload_{DateTime.Now:yyyy-MM-dd}.log");
+                var logEntry = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [UPLOAD] {message}{Environment.NewLine}";
+
+                // 如果是第一次写入这个日志文件，输出完整路径
+                bool isNewFile = !File.Exists(logFile);
+                File.AppendAllText(logFile, logEntry);
+
+                if (isNewFile)
+                {
+                    Console.WriteLine($"[LOG_INFO] Writing upload logs to: {Path.GetFullPath(logFile)}");
+                }
+            }
+            catch (Exception ex)
+            {
+                // 如果写日志失败，输出到控制台作为备选
+                Console.WriteLine($"[LOG_ERROR] Failed to write upload log: {ex.Message}");
+                Console.WriteLine($"[LOG_ERROR] Attempted log directory: {Path.GetFullPath(Path.Combine(_webHostEnvironment.ContentRootPath ?? ".", "logs"))}");
+                Console.WriteLine($"[UPLOAD] {message}");
+            }
+        }
+        #endregion
+
         #region constructor
         /// <summary>
         ///Spu  constructor
@@ -667,22 +746,36 @@ namespace ModernWMS.WMS.Services
                 }
                 // 获取图片存储目录
                 var uploadDir = GetImageStorageDirectory();
+                WriteUploadLog($"GetImageStorageDirectory returned: '{uploadDir}'");
+
                 // 确保目录存在
                 if (!Directory.Exists(uploadDir))
                 {
                     Directory.CreateDirectory(uploadDir);
+                    WriteUploadLog($"Created directory: '{uploadDir}'");
+                }
+                else
+                {
+                    WriteUploadLog($"Directory already exists: '{uploadDir}'");
                 }
 
                 // 生成唯一文件名
                 var fileExtension = Path.GetExtension(img.FileName).ToLowerInvariant();
                 var uniqueFileName = $"sku-img_{Guid.NewGuid()}{fileExtension}";
                 var filePath = Path.Combine(uploadDir, uniqueFileName);
+                WriteUploadLog($"Full file path: '{filePath}'");
+
                 // 保存文件
                 using (var stream = new FileStream(filePath, FileMode.Create))
                 {
                     await img.CopyToAsync(stream);
                 }
-                var imageUrl = $"/{string.Join("/", _imageRelativePath)}/{uniqueFileName}"; // 拼接为/assets/sku-images/文件名
+                WriteUploadLog($"File saved successfully to: '{filePath}'");
+
+                var imageUrl = $"/{string.Join("/", _imageRelativePath)}/{uniqueFileName}";
+                WriteUploadLog($"Generated image URL: '{imageUrl}'");
+                WriteUploadLog($"Image relative path parts: [{string.Join(", ", _imageRelativePath.Select(p => $"'{p}'"))}]");
+                // _logger.LogInformation("Image uploaded. Physical path: {FilePath}, Access URL: {ImageUrl}", filePath, imageUrl);
                 return (imageUrl, _stringLocalizer["Upload sucess"]);
             }
             catch (IOException)

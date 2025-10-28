@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
 using Pomelo.EntityFrameworkCore.MySql;
@@ -124,7 +126,32 @@ namespace ModernWMS.Core.Extentions
             {
                 app.UseDeveloperExceptionPage();
             }
+            // 配置默认静态文件
             app.UseStaticFiles();
+
+            // 配置 sku_images 静态文件访问
+            var webRootPath = env.WebRootPath ?? Path.Combine(env.ContentRootPath, "wwwroot");
+            var skuImagesPath = Path.Combine(webRootPath, "sku_images");
+
+            // 确保目录存在
+            if (!Directory.Exists(skuImagesPath))
+            {
+                Directory.CreateDirectory(skuImagesPath);
+                Console.WriteLine($"[STATIC_FILES] Created sku_images directory: {skuImagesPath}");
+            }
+
+            // 添加专门的静态文件中间件用于 sku_images
+            app.UseStaticFiles(new StaticFileOptions
+            {
+                FileProvider = new PhysicalFileProvider(skuImagesPath),
+                RequestPath = "/sku_images",
+                OnPrepareResponse = ctx =>
+                {
+                    // 添加缓存控制和CORS头
+                    ctx.Context.Response.Headers.Append("Cache-Control", "public,max-age=86400");
+                    ctx.Context.Response.Headers.Append("Access-Control-Allow-Origin", "*");
+                }
+            });
             app.UseSwaggerConfigure(configuration);
             app.UseRouting();
             app.UseMiddleware<ModernWMS.Core.Middleware.CorsMiddleware>();

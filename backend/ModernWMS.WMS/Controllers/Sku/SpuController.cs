@@ -259,6 +259,47 @@ namespace ModernWMS.WMS.Controllers
             }
         }
         #endregion
+
+        #region File Access Test
+        /// <summary>
+        /// 测试文件访问路径（调试用）
+        /// </summary>
+        /// <param name="fileName">文件名</param>
+        /// <returns></returns>
+        [HttpGet("test-file-access")]
+        public IActionResult TestFileAccess(string fileName = "test.png")
+        {
+            try
+            {
+                // 通过服务获取环境信息
+                var env = HttpContext.RequestServices.GetRequiredService<IWebHostEnvironment>();
+                var uploadDir = Path.Combine(env.WebRootPath ??
+                    Path.Combine(env.ContentRootPath, "wwwroot"), "sku_images");
+                var filePath = Path.Combine(uploadDir, fileName);
+                var fileExists = System.IO.File.Exists(filePath);
+
+                var result = new
+                {
+                    UploadDirectory = uploadDir,
+                    FilePath = filePath,
+                    FileExists = fileExists,
+                    DirectoryExists = Directory.Exists(uploadDir),
+                    Files = Directory.Exists(uploadDir) ?
+                        Directory.GetFiles(uploadDir).Select(f => Path.GetFileName(f)).ToArray() :
+                        new string[0],
+                    ExpectedUrl = $"/sku_images/{fileName}",
+                    WebRootPath = env.WebRootPath,
+                    ContentRootPath = env.ContentRootPath
+                };
+
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Error = ex.Message });
+            }
+        }
+        #endregion
     }
 }
  
